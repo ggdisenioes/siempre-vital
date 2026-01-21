@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { backend } from '../services/mockBackend';
 import { ContentItem } from '../types';
 import { useAuth } from '../App';
-import { Lock, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, AlertCircle } from 'lucide-react';
+import { Lock, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, AlertCircle, FileText } from 'lucide-react';
 
 interface Props {
   contentId: string;
@@ -28,8 +28,14 @@ export const ContentDetail = ({ contentId }: Props) => {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-12 animate-fade-in">
-      <button onClick={() => setCurrentPage('catalog')} className="text-gray-500 hover:text-gray-800 mb-6 flex items-center">
-        <ChevronLeft size={16} /> Volver al catálogo
+      <button 
+        onClick={() => setCurrentPage('catalog')} 
+        className="inline-flex items-center text-gray-600 hover:text-sv-green font-bold mb-8 transition-colors group"
+      >
+        <div className="w-10 h-10 flex items-center justify-center bg-white border border-gray-200 rounded-full shadow-sm mr-3 group-hover:border-sv-green group-hover:bg-sv-green group-hover:text-white transition-all">
+            <ChevronLeft size={20} />
+        </div>
+        Atrás
       </button>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
@@ -115,125 +121,155 @@ export const ContentDetail = ({ contentId }: Props) => {
   );
 };
 
-// --- SECURE VIEWER COMPONENT ---
+// --- PDF PAGE COMPONENT (Lazy Loads specific page) ---
 
-const SecureViewer = ({ content, onClose }: { content: ContentItem, onClose: () => void }) => {
-  const [currentPage, setPage] = useState(1);
+interface PDFPageProps {
+  contentId: string;
+  pageNumber: number;
+  zoom: number;
+}
+
+const PDFPage: React.FC<PDFPageProps> = ({ contentId, pageNumber, zoom }) => {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const { user } = useAuth();
-  const [zoom, setZoom] = useState(1);
-
-  // Security restrictions
-  const isSubscribed = user?.subscriptionStatus === 'ACTIVE';
-  const isInternal = user?.role === 'ADMIN' || user?.role === 'MANAGER';
-  const maxPages = (isSubscribed || isInternal) ? content.pageCount : 5;
 
   useEffect(() => {
     setLoading(true);
-    setError(null);
-    backend.getContentPages(content.id, currentPage)
+    backend.getContentPages(contentId, pageNumber)
       .then(url => {
         setImageUrl(url);
-        setLoading(false);
       })
-      .catch(err => {
-        setError(err.message);
-        setLoading(false);
-      });
-  }, [content.id, currentPage]);
+      .catch(console.error)
+      .finally(() => setLoading(false));
+  }, [contentId, pageNumber]);
 
-  const handleNext = () => {
-    if (currentPage < maxPages) setPage(p => p + 1);
-  };
+  return (
+    <div 
+      className="relative bg-white shadow-lg mb-8 transition-all duration-200"
+      style={{ 
+        width: `${800 * zoom}px`, 
+        minHeight: `${1100 * zoom}px`,
+        maxWidth: '100%'
+      }}
+    >
+      {loading ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-400">
+           <div className="text-center">
+             <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-sv-green mx-auto mb-2"></div>
+             <span className="text-xs">Cargando página {pageNumber}...</span>
+           </div>
+        </div>
+      ) : (
+        <>
+          {imageUrl && <img src={imageUrl} alt={`Page ${pageNumber}`} className="w-full h-auto select-none pointer-events-none" />}
+          
+          {/* Dynamic Watermark */}
+          <div className="absolute inset-0 overflow-hidden pointer-events-none z-10 opacity-20 select-none flex items-center justify-center">
+             <div className="transform -rotate-45 text-2xl font-bold text-gray-400 whitespace-nowrap">
+               {user ? `${user.email} • ID:${user.id} • SiempreVital` : 'VISTA PREVIA GRATUITA'}
+             </div>
+          </div>
+          
+          {/* Page Number Indicator */}
+          <div className="absolute bottom-2 right-4 text-xs text-gray-400 font-mono bg-white/80 px-2 rounded">
+            {pageNumber}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
 
-  const handlePrev = () => {
-    if (currentPage > 1) setPage(p => p - 1);
-  };
+// --- SECURE VIEWER COMPONENT (Main Layout) ---
+
+const SecureViewer = ({ content, onClose }: { content: ContentItem, onClose: () => void }) => {
+  const { user, setCurrentPage } = useAuth();
+  const [zoom, setZoom] = useState(0.8);
+
+  // Security Logic: Determine how many pages to show
+  const isSubscribed = user?.subscriptionStatus === 'ACTIVE';
+  const isInternal = user?.role === 'ADMIN' || user?.role === 'MANAGER';
+  
+  // If subscribed/admin, show all pages. If not, strictly limit to 5.
+  const totalAvailablePages = (isSubscribed || isInternal) ? content.pageCount : 5;
+  const isPreview = !isSubscribed && !isInternal;
+
+  // Create array of page numbers to render [1, 2, 3, 4, 5...]
+  const pages = Array.from({ length: totalAvailablePages }, (_, i) => i + 1);
 
   return (
     <div className="fixed inset-0 bg-gray-900 z-50 flex flex-col h-screen text-white">
       {/* Viewer Header */}
-      <div className="h-16 bg-gray-800 flex items-center justify-between px-4 shadow-md">
+      <div className="h-16 bg-gray-800 flex items-center justify-between px-4 shadow-md z-20 shrink-0">
         <div className="flex items-center">
            <button onClick={onClose} className="text-gray-400 hover:text-white mr-4">
              <ChevronLeft size={24} />
            </button>
-           <h3 className="font-bold truncate max-w-xs md:max-w-md">{content.title}</h3>
+           <div>
+             <h3 className="font-bold truncate max-w-xs md:max-w-md text-sm md:text-base">{content.title}</h3>
+             {isPreview && <span className="text-xs text-orange-400 font-mono">MODO VISTA PREVIA (5 PÁGINAS)</span>}
+           </div>
         </div>
         <div className="flex items-center space-x-4">
           <div className="flex items-center space-x-2 bg-gray-700 px-3 py-1 rounded">
-             <button onClick={() => setZoom(z => Math.max(0.5, z - 0.1))}><ZoomOut size={16}/></button>
-             <span className="text-xs">{Math.round(zoom * 100)}%</span>
-             <button onClick={() => setZoom(z => Math.min(2, z + 0.1))}><ZoomIn size={16}/></button>
+             <button onClick={() => setZoom(z => Math.max(0.4, z - 0.1))}><ZoomOut size={16}/></button>
+             <span className="text-xs w-8 text-center">{Math.round(zoom * 100)}%</span>
+             <button onClick={() => setZoom(z => Math.min(1.5, z + 0.1))}><ZoomIn size={16}/></button>
           </div>
-          <span className="text-sm font-mono">
-            {currentPage} / {maxPages} {(!isSubscribed && !isInternal) && <span className="text-orange-400 text-xs">(Preview)</span>}
-          </span>
         </div>
       </div>
 
-      {/* Viewer Canvas */}
-      <div className="flex-1 overflow-auto flex items-center justify-center p-8 bg-gray-900 relative">
-        {loading ? (
-          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-sv-green"></div>
-        ) : error ? (
-           <div className="text-center max-w-md">
-             <div className="bg-red-900/50 p-6 rounded-lg border border-red-500 text-red-100 mb-4">
-               <h4 className="font-bold text-lg mb-2">Acceso Restringido</h4>
-               <p>{error}</p>
-             </div>
-             {error.includes('Subscription') && (
-               <button className="bg-sv-green px-6 py-2 rounded font-bold hover:bg-green-600">Suscribirse para continuar</button>
-             )}
-           </div>
-        ) : (
-          <div 
-             className="relative shadow-2xl transition-transform duration-200 ease-out bg-white" 
-             style={{ width: `${600 * zoom}px`, minHeight: `${800 * zoom}px` }}
-             onContextMenu={(e) => e.preventDefault()} // Disable right click
-          >
-             {/* The Page Image */}
-             {imageUrl && <img src={imageUrl} alt="" className="w-full h-auto pointer-events-none select-none" />}
-             
-             {/* Security Watermark - Only visible on valid page load */}
-             <div className="absolute inset-0 overflow-hidden pointer-events-none z-10 opacity-30 select-none watermark flex items-center justify-center">
-               <div className="transform -rotate-45 text-4xl font-bold text-gray-500 whitespace-nowrap">
-                  {user ? `${user.email} - ${user.id}` : 'PREVIEW MODE - SIEMPREVITAL'}
-               </div>
-               {/* Pattern overlay for scraping protection */}
-               <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/diagonal-stripes.png')] opacity-10"></div>
-             </div>
-          </div>
-        )}
-      </div>
+      {/* Viewer Scrollable Canvas */}
+      <div className="flex-1 overflow-y-auto bg-gray-900/95 scroll-smooth p-8">
+        <div className="flex flex-col items-center min-h-full">
+           
+           {/* Render Pages */}
+           {pages.map(pageNum => (
+             <PDFPage 
+                key={pageNum} 
+                contentId={content.id} 
+                pageNumber={pageNum} 
+                zoom={zoom} 
+             />
+           ))}
 
-      {/* Viewer Footer Controls */}
-      <div className="h-16 bg-gray-800 flex justify-center items-center space-x-8">
-        <button 
-          onClick={handlePrev} 
-          disabled={currentPage === 1}
-          className={`p-2 rounded-full ${currentPage === 1 ? 'text-gray-600' : 'bg-gray-700 hover:bg-gray-600'}`}
-        >
-          <ChevronLeft size={24} />
-        </button>
-        
-        {(!isSubscribed && !isInternal && currentPage === maxPages) ? (
-          <button className="bg-sv-pink text-white px-4 py-2 rounded font-bold text-sm animate-pulse">
-            Suscríbete para leer más
-          </button>
-        ) : (
-          <span className="text-sm text-gray-400">Página {currentPage}</span>
-        )}
+           {/* Paywall / Subscription Block (Shown at the end of preview) */}
+           {isPreview && (
+             <div className="max-w-2xl w-full bg-white rounded-lg shadow-2xl overflow-hidden mt-4 mb-20 text-gray-800">
+                <div className="bg-gradient-to-r from-sv-pink to-purple-700 p-8 text-white text-center">
+                   <Lock size={48} className="mx-auto mb-4 opacity-80" />
+                   <h2 className="text-2xl font-bold mb-2">¡Te has quedado sin páginas!</h2>
+                   <p className="opacity-90">Este contenido tiene {content.pageCount} páginas en total. Suscríbete para continuar leyendo.</p>
+                </div>
+                <div className="p-8 text-center space-y-4">
+                   <p className="text-gray-600">
+                     Accede a este libro y a cientos más por solo <span className="font-bold text-green-600">$9.99/mes</span>.
+                   </p>
+                   <button 
+                     onClick={() => { onClose(); setCurrentPage('pricing'); }}
+                     className="bg-sv-green hover:bg-sv-darkGreen text-white font-bold py-3 px-8 rounded-full shadow-lg transform hover:scale-105 transition-all"
+                   >
+                     DESBLOQUEAR CONTENIDO COMPLETO
+                   </button>
+                   <div className="pt-2">
+                     <button onClick={onClose} className="text-sm text-gray-400 hover:text-gray-600 underline">
+                       No gracias, volver al catálogo
+                     </button>
+                   </div>
+                </div>
+             </div>
+           )}
 
-        <button 
-          onClick={handleNext} 
-          disabled={currentPage === maxPages}
-          className={`p-2 rounded-full ${currentPage === maxPages ? 'text-gray-600' : 'bg-gray-700 hover:bg-gray-600'}`}
-        >
-           <ChevronRight size={24} />
-        </button>
+           {/* End of Document Indicator for Full Access */}
+           {!isPreview && (
+             <div className="text-gray-500 mb-20 mt-4 flex items-center">
+               <FileText size={16} className="mr-2" />
+               Fin del documento
+             </div>
+           )}
+
+        </div>
       </div>
     </div>
   );
